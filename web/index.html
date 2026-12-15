@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Wave room</title>
+<meta name="description" content="Interactive 2D room acoustics in the browser: draw walls, play sounds and compare a Fourier neural operator with a wave solver.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#3b0f1c;--deep:#220710;--line:#6d2c3d;--ink:#fbeae4;--soft:#dfb3ae;--hot:#ffb59a;--cold:#58c4c6}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Instrument Sans",system-ui,sans-serif;overflow-x:clip}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,380px);gap:28px;max-width:1240px;margin:auto;padding:24px max(16px,3vw)}
+h1{font-size:34px;line-height:1.05;margin:0 0 6px;font-weight:600;letter-spacing:-.02em}
+h2{font-size:17px;margin:0 0 8px;font-weight:600}
+p{margin:0 0 12px;max-width:68ch}
+.lead{color:var(--soft);margin-bottom:18px}
+#stage{position:relative;aspect-ratio:1;max-height:calc(100vh - 150px);max-width:calc(100vh - 150px);margin-inline:auto;width:100%}
+#view{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair;background:var(--deep)}
+.pin{position:absolute;width:30px;height:30px;margin:-15px;pointer-events:none;color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.bar{justify-content:space-between;margin-top:12px}
+button,.seg label{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;gap:8px;border-radius:3px}
+button:hover,.seg label:hover{background:#51192a}
+button:disabled{opacity:.5;cursor:default}
+select{font:inherit;min-height:44px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:3px;padding:0 8px}
+.seg{display:flex;flex-wrap:wrap;gap:0;border:0;padding:0;margin:0}
+.seg label{margin:0 -1px -1px 0;border-radius:0}
+.seg input{position:absolute;opacity:0;width:1px;height:1px}
+.seg label:has(:checked){background:var(--ink);color:var(--deep);border-color:var(--ink)}
+:focus-visible,.seg label:has(:focus-visible){outline:2px solid var(--cold);outline-offset:2px}
+section{border-top:1px solid var(--line);padding:16px 0}
+aside section:first-of-type{border-top:0;padding-top:0}
+input[type=range]{width:100%;height:44px;accent-color:var(--hot);margin:0}
+aside .note{margin-bottom:10px}
+.read{display:grid;grid-template-columns:1fr 1fr;gap:2px 16px;margin:0 0 8px}
+.read dt{color:var(--soft);font-size:14px}.read dd{margin:0;font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}
+.read div{padding-bottom:6px}
+canvas.plot{width:100%;height:110px;display:block;background:var(--deep)}
+.note{font-size:14px;color:var(--soft);margin:8px 0 0}
+.swatch{width:14px;height:14px;flex:none;border:1px solid #0006}
+.key{font-size:14px;color:var(--soft)}.key b{font-weight:600}
+#about{background:var(--deep)}
+#about>div{max-width:1240px;margin:auto;padding:36px max(16px,3vw);display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px 40px}
+#msg{position:absolute;inset:0;display:grid;place-content:center;text-align:center;padding:24px;background:var(--deep)}
+[hidden]{display:none!important}
+main>div:first-child{position:sticky;top:24px;align-self:start}
+@media(max-width:860px){main>div:first-child{position:static}main{grid-template-columns:minmax(0,1fr)}#stage{max-height:none;max-width:560px}}
+</style></head><body>
+<main>
+<div>
+  <div id="stage"><canvas id="view" aria-label="Room seen from above. Click to make a pulse, drag to draw walls."></canvas>
+    <svg class="pin" id="spk" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="2"><circle cx="15" cy="15" r="13" fill="#22071099"/><path d="M9 12.5v5h3.5l4 3.5V9l-4 3.5zM20 11.500q3 3.500 0 7"/></svg>
+    <svg class="pin" id="mic" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="2"><circle cx="15" cy="15" r="13" fill="#22071099"/><rect x="12.500" y="7" width="5" height="9" rx="2.500"/><path d="M9.500 14.500a5.500 5.500 0 0 0 11 0M15 20v3"/></svg>
+    <div id="msg">Loading the network</div></div>
+  <div class="row bar">
+    <fieldset class="seg" id="show" aria-label="Picture"></fieldset>
+    <div class="row"><label class="note" for="speed" style="margin:0">Speed</label><select id="speed"><option value=".25">Slow</option><option value="1" selected>Normal</option><option value="2">Fast</option></select><button id="pause">Pause</button><button id="clear">Silence</button><button id="undo">Undo</button></div>
+  </div>
+  <p class="note key"><b style="color:var(--hot)">Warm</b> is high pressure, <b style="color:var(--cold)">cool</b> is low. Brightness follows the sound level, so decaying waves stay visible. The room is 6 × 6 m.</p>
+</div>
+<aside>
+  <h1>Wave room</h1>
+  <p class="lead">A neural operator predicts how sound moves through the room you draw.</p>
+  <section><h2>Click in the room to</h2><fieldset class="seg" id="tool" aria-label="Tool"></fieldset>
+    <div id="mats" hidden style="margin-top:12px"><h2>Wall material</h2><fieldset class="seg" id="mat" aria-label="Wall material"></fieldset>
+    <button id="outer" style="margin-top:8px">Use for outer walls</button></div></section>
+  <section><h2>Room</h2><div class="row" id="rooms"></div></section>
+  <section><div class="row" style="justify-content:space-between"><h2 style="margin:0">Speaker tone</h2><button id="tone" aria-pressed="false">Turn on</button></div>
+    <label for="freq" class="note" id="freqL"></label><input type="range" id="freq" min="100" max="600" step="10" value="400"></section>
+  <section><h2>Network against solver</h2>
+    <dl class="read"><div><dt>Difference now</dt><dd id="err">0%</dd></div><div><dt>Sound time</dt><dd id="time">0 ms</dd></div>
+    <div><dt>Network step</dt><dd id="ms">–</dd></div><div><dt>Frames</dt><dd id="fps">–</dd></div></dl>
+    <canvas class="plot" id="trace" aria-label="Difference over time"></canvas>
+    <p class="note">Relative difference between the predicted and the solved field, from 0 to <span id="top">20</span>%. Silence resets both.</p></section>
+  <section><h2>Hear the room</h2>
+    <p class="note" style="margin-top:0">Sends a pulse from the speaker to the microphone and applies the response to a short melody. Content above about 700 Hz is missing.</p>
+    <div class="row"><button id="measure">Measure</button><button data-play="dry" disabled>Dry</button><button data-play="fno" disabled>Network</button><button data-play="fdtd" disabled>Solver</button></div>
+    <canvas class="plot" id="decay" style="margin-top:10px" aria-label="Sound decay at the microphone"></canvas>
+    <p class="note" id="decayT">Decay at the microphone appears here after measuring.</p></section>
+</aside>
+</main>
+<div id="about"><div>
+  <div><h2>What runs here</h2><p>The network is a Fourier neural operator trained on a wave equation solver. One evaluation replaces 16 solver steps, 1.6 ms of sound. Eight staggered copies of the field take turns, so every frame needs one evaluation.</p></div>
+  <div><h2>Built-in physics</h2><p>The wave equation is linear, and so is this network in the sound field. Only the walls pass through a nonlinear part, once per edit. Doubling a pulse doubles the answer, and silence stays silent. Each step also conserves the net air flow, so the pressure cannot drift, and it may never add energy, because a passive room cannot create sound.</p></div>
+  <div><h2>What to keep in mind</h2><p>After each edit the solver fills the first 1.4 ms, then the network continues alone. In two dimensions the solver is also faster than the network. The network is here to show what operator learning can and cannot do. Everything shown is simulated, not measured.</p></div>
+</div></div>
+<script type="module">
+import { Engine, Simulation, impulseResponse, unpack, N, SUB, STEPS } from "./engine.js";
+{
+const $ = (id) => document.getElementById(id), DT = Math.SQRT1_2 * 0.05 / 343, B = 4;
+const MATS = [["Concrete", .005, "#f3d9cf"], ["Wood", .03, "#d39a78"], ["Curtain", .16, "#a3485c"], ["Foam", .6, "#6d4a86"]];
+const TOOLS = [["pulse", "Make a pulse"], ["wall", "Draw walls"], ["erase", "Erase"], ["spk", "Move speaker"], ["mic", "Move microphone"]];
+const SHOW = [["0", "Network"], ["1", "Solver"], ["2", "Difference × 5"]];
+const alpha = (b) => Math.round(100 * (1 - ((1 - b) / (1 + b)) ** 2));
+const radios = (id, list, on) => { $(id).innerHTML = list.map(([v, t, c], i) => `<label><input type="radio" name="${id}" value="${v}" ${i === on ? "checked" : ""}>${c ? `<i class="swatch" style="background:${c}"></i>` : ""}${t}</label>`).join(""); };
+radios("tool", TOOLS, 0); radios("show", SHOW, 0);
+radios("mat", MATS.map(([t, b, c], i) => [i, `${t}, absorbs ${alpha(b)}%`, c]), 0);
+const val = (id) => document.querySelector(`input[name=${id}]:checked`).value;
+
+// ---- rooms ----
+const air = new Float32Array(N * N), beta = new Float32Array(N * N);
+const inside = (x, y) => x >= B && y >= B && x < N - B && y < N - B;
+const fill = (f, b) => { for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (inside(x, y) && f(x, y)) { const i = y * N + x; air[i] = 0; beta[i] = b; } };
+const ROOMS = {
+  "Two rooms": { make() { fill((x, y) => x >= 66 && x < 70 && !(y > 74 && y < 94), .005); fill((x, y) => x >= 100 && y >= 26 && y < 31, .6); fill((x, y) => x > 14 && x < 40 && y > 96 && y < 106, .03); }, spk: [34, 40], mic: [98, 90], outer: .03 },
+  "Double slit": { make() { fill((x, y) => x >= 44 && x < 48 && !(Math.abs(y - 48) < 5 || Math.abs(y - 80) < 5), .16); }, spk: [20, 64], mic: [100, 64], outer: .6 },
+  "Columns": { make() { for (const cx of [40, 64, 88]) for (const cy of [40, 64, 88]) fill((x, y) => (x - cx) ** 2 + (y - cy) ** 2 < 26, .005); }, spk: [20, 52], mic: [106, 76], outer: .03 },
+  "Ellipse": { make() { fill((x, y) => ((x - 64) / 58) ** 2 + ((y - 64) / 44) ** 2 >= 1, .005); }, spk: [26, 64], mic: [102, 64], outer: .005 },
+  "Empty": { make() {}, spk: [40, 46], mic: [92, 84], outer: .03 },
+};
+let spk, mic, undo = [], dirty = false;
+const pin = (id, q) => { $(id).style.left = `${(q.x + .5) / N * 100}%`; $(id).style.top = `${(q.y + .5) / N * 100}%`; };
+const snap = () => { undo.push([air.slice(), beta.slice()]); if (undo.length > 40) undo.shift(); };
+const setRoom = (name) => { const r = ROOMS[name]; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x; air[i] = +inside(x, y); beta[i] = air[i] ? 0 : r.outer; } r.make(); spk = { x: r.spk[0], y: r.spk[1] }; mic = { x: r.mic[0], y: r.mic[1] }; pin("spk", spk); pin("mic", mic); };
+$("rooms").innerHTML = Object.keys(ROOMS).map((k) => `<button data-room="${k}">${k}</button>`).join("");
+setRoom("Two rooms");
+
+// Closed pockets below 0.4 m2 count as wall: no sound reaches them, but the network would leak into them.
+const solidified = () => {
+  const a = air.slice(), b = beta.slice(), seen = new Uint8Array(N * N);
+  for (let i = 0; i < N * N; i++) if (air[i] && !seen[i]) {
+    const part = [i]; seen[i] = 1; let wall = 0;
+    for (let k = 0; k < part.length; k++) for (const d of [1, -1, N, -N]) { const j = part[k] + d; if (!air[j]) wall = beta[j]; else if (!seen[j]) { seen[j] = 1; part.push(j); } }
+    if (part.length < 160) for (const j of part) { a[j] = 0; b[j] = wall; }
+  }
+  return [a, b];
+};
+
+// ---- start ----
+const fail = (x) => { $("msg").hidden = false; $("msg").textContent = x.message === "no-webgpu" ? "This page needs WebGPU. Current Chrome, Edge or Safari on a computer has it." : "The graphics engine stopped: " + x.message; };
+let e;
+try {
+  const inline = document.getElementById("weights");
+  const w = inline ? JSON.parse(inline.textContent) : await (await fetch("weights.json")).json();
+  for (const k in w.tensors) w.tensors[k] = unpack(w.tensors[k], "f16");
+  e = await Engine.create(w);
+} catch (x) { fail(x); throw x; }
+e.dev.lost.then((i) => { if (i.reason !== "destroyed") fail(new Error("graphics device lost, reload the page")); });
+const sim = new Simulation(e);
+
+// ---- picture ----
+const cv = $("view"), ctx = cv.getContext("webgpu"), fmt = navigator.gpu.getPreferredCanvasFormat();
+ctx.configure({ device: e.dev, format: fmt, alphaMode: "opaque" });
+const mod = e.dev.createShaderModule({ code: `
+const N=${N};
+@group(0) @binding(0) var<storage,read> a: array<vec2f>;
+@group(0) @binding(1) var<storage,read> b: array<vec2f>;
+@group(0) @binding(2) var<storage,read> m: array<vec4f>;
+@group(0) @binding(3) var<uniform> u: vec4f;   // size, gain, mode
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32(i & 1u) * 4. - 1., f32(i >> 1u) * 4. - 1., 0., 1.); }
+fn at(c: vec2i) -> f32 { let q = clamp(c, vec2i(0), vec2i(N - 1)); let i = q.y * N + q.x;
+  if (u.z < .5) { return a[i].x; } if (u.z < 1.5) { return b[i].x; } return 5. * (a[i].x - b[i].x); }
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let c = pos.xy / u.x * f32(N); let cell = vec2i(c); let w = m[cell.y * N + cell.x];
+  if (w.x > .5) { return vec4f(
+    mix(mix(vec3f(.953,.851,.812), vec3f(.827,.604,.471), smoothstep(-.767,-.508,w.z)), mix(vec3f(.639,.282,.361), vec3f(.427,.29,.525), smoothstep(-.265,-.074,w.z)), smoothstep(-.508,-.265,w.z)), 1.); }
+  let f = c - .5; let o = vec2i(floor(f)); let t = fract(f);
+  let v = mix(mix(at(o), at(o + vec2i(1,0)), t.x), mix(at(o + vec2i(0,1)), at(o + vec2i(1,1)), t.x), t.y) * u.y;
+  let s = 1. - exp(-abs(v)); let hue = select(vec3f(.22,.80,.82), vec3f(1.,.62,.47), v > 0.);
+  var col = mix(vec3f(.115,.024,.052), hue, s); col = mix(col, vec3f(1.,.97,.94), smoothstep(.72, 1., s));
+  return vec4f(col, 1.);
+}` });
+const rp = e.dev.createRenderPipeline({ layout: "auto", vertex: { module: mod, entryPoint: "vs" }, fragment: { module: mod, entryPoint: "fs", targets: [{ format: fmt }] }, primitive: { topology: "triangle-list" } });
+const ru = e.dev.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+let gain = 6;
+const draw = () => {
+  const s = Math.max(128, Math.min(2048, Math.round(cv.clientWidth * devicePixelRatio)));
+  if (cv.width !== s) cv.width = cv.height = s;
+  e.dev.queue.writeBuffer(ru, 0, new Float32Array([s, gain, +val("show"), 0]));
+  const g = e.dev.createBindGroup({ layout: rp.getBindGroupLayout(0), entries: [sim.view, sim.truth, e.features].map((b, i) => ({ binding: i, resource: { buffer: b } })).concat({ binding: 3, resource: { buffer: ru } }) });
+  const c = e.dev.createCommandEncoder(), p = c.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }] });
+  p.setPipeline(rp); p.setBindGroup(0, g); p.draw(3); p.end(); e.dev.queue.submit([c.finish()]);
+};
+
+// ---- plots ----
+const plot = (id, f) => { const c = $(id), w = c.width = c.clientWidth * devicePixelRatio, h = c.height = c.clientHeight * devicePixelRatio, g = c.getContext("2d"); g.lineWidth = 2 * devicePixelRatio; g.lineJoin = "round"; f(g, w, h); };
+const line = (g, d, col, X, Y) => { g.strokeStyle = col; g.beginPath(); d.forEach((v, i) => g.lineTo(X(i), Y(v))); g.stroke(); };
+let hist = [];
+const trace = () => { const top = Math.max(20, Math.ceil(Math.max(0, ...hist) * 10) * 10); $("top").textContent = top; plot("trace", (g, w, h) => line(g, hist, "#ffb59a", (i) => i / 239 * w, (v) => h - 3 - v * 100 / top * (h - 8))); };
+
+// ---- loop ----
+let due = 0, prev = performance.now(), next = 0, paused = false, busy = false, frames = 0, t0 = performance.now(), count = 0, since = 0, pulse = null, clear = false, encode = true, measuring = false;
+const omega = () => 2 * Math.PI * +$("freq").value * DT;
+let toneOn = false;
+const tick = () => {
+  requestAnimationFrame(tick);
+  if (measuring) return;
+  if (dirty) {
+    if (encode) e.setRoom(...solidified());
+    sim.setTone(toneOn && air[spk.y * N + spk.x] ? { ...spk, amp: .1, omega: omega() } : null);
+    sim.edit({ pulse, clear, encode });
+    if (clear) { since = 0; hist = []; trace(); }
+    dirty = clear = encode = false; pulse = null;
+  }
+  const now = performance.now(); let moved = false;
+  if (!paused) {   // 60 simulated frames per second at normal speed, whatever the display does
+    due = Math.min(3, due + (now - prev) * .06 * +$("speed").value);
+    while (due >= 1) { sim.frame(); since += SUB; count++; due--; moved = true; }
+  }
+  prev = now; draw(); frames++;
+  if (now - t0 > 1000) { $("fps").textContent = Math.round(frames * 1000 / (now - t0)) + " /s"; frames = 0; t0 = now; }
+  $("time").textContent = (since * DT * 1000).toFixed(0) + " ms";
+  if (!busy && moved && count >= next) {
+    busy = true; next = count + 8;
+    sim.error().then(({ rel, rms }) => {
+      $("err").textContent = (rel * 100).toFixed(1) + "%"; hist.push(rel); if (hist.length > 240) hist.shift(); trace();
+      if (rms > 1e-7) gain += (Math.min(.55 / rms, 4000) - gain) * .25;
+    }).catch(() => {}).finally(() => { busy = false; });
+  }
+};
+const speed = async () => { const a = e.state(); e.begin(); for (let i = 0; i < 40; i++) e.operatorStep(a, a); e.end(); await e.dev.queue.onSubmittedWorkDone(); const t = performance.now(); e.begin(); for (let i = 0; i < 60; i++) e.operatorStep(a, a); e.end(); await e.dev.queue.onSubmittedWorkDone(); $("ms").textContent = ((performance.now() - t) / 60).toFixed(1) + " ms"; };
+e.setRoom(...solidified()); await speed();
+pulse = { ...spk, sigma: 4, amp: 1 }; dirty = true; clear = true;
+$("msg").hidden = true; tick();
+
+// ---- controls ----
+let last = null;
+const cell = (ev) => { const r = cv.getBoundingClientRect(); return { x: Math.max(B, Math.min(N - B - 1, Math.floor((ev.clientX - r.left) / r.width * N))), y: Math.max(B, Math.min(N - B - 1, Math.floor((ev.clientY - r.top) / r.height * N))) }; };
+const brush = (p, on) => { const q = last ?? p, n = Math.max(1, Math.ceil(Math.hypot(p.x - q.x, p.y - q.y))), b = MATS[+val("mat")][1], R = on ? 2.3 : 4;
+  for (let s = 0; s <= n; s++) { const cx = q.x + (p.x - q.x) * s / n, cy = q.y + (p.y - q.y) * s / n;
+    for (let y = Math.floor(cy - R); y <= cy + R; y++) for (let x = Math.floor(cx - R); x <= cx + R; x++) if (inside(x, y) && (x - cx) ** 2 + (y - cy) ** 2 <= R * R) { const i = y * N + x; air[i] = on ? 0 : 1; beta[i] = on ? b : 0; } }
+  encode = dirty = true; };
+const act = (ev, first) => { const p = cell(ev), t = val("tool");
+  if (t === "pulse") { if (first) { pulse = { ...p, sigma: 4, amp: 1 }; dirty = true; } }
+  else if (t === "spk") { spk = p; pin("spk", p); if (toneOn) dirty = true; }
+  else if (t === "mic") { mic = p; pin("mic", p); }
+  else { if (first) snap(); brush(p, t === "wall"); }
+  last = p; };
+cv.onpointerdown = (ev) => { if (ev.button || measuring) return; cv.setPointerCapture(ev.pointerId); last = null; act(ev, true); };
+cv.onpointermove = (ev) => { if (last) act(ev, false); };
+cv.onpointerup = cv.onpointercancel = () => { last = null; };
+const mats = () => { $("mats").hidden = val("tool") !== "wall"; }; $("tool").onchange = mats; mats();
+$("outer").onclick = () => { snap(); const b = MATS[+val("mat")][1]; for (let i = 0; i < N * N; i++) if (!inside(i % N, i / N | 0)) beta[i] = b; encode = dirty = true; };
+$("rooms").onclick = (ev) => { const k = ev.target.dataset.room; if (!k) return; snap(); setRoom(k); pulse = toneOn ? null : { ...spk, sigma: 4, amp: 1 }; encode = clear = dirty = true; };
+$("undo").onclick = () => { const u = undo.pop(); if (!u) return; air.set(u[0]); beta.set(u[1]); encode = dirty = true; };
+$("clear").onclick = () => { pulse = null; clear = dirty = true; };
+$("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Play" : "Pause"; };
+$("tone").onclick = () => { toneOn = !toneOn; $("tone").textContent = toneOn ? "Turn off" : "Turn on"; $("tone").setAttribute("aria-pressed", toneOn); dirty = true; };
+const freq = () => { $("freqL").textContent = `${$("freq").value} Hz, wavelength ${(343 / $("freq").value).toFixed(2)} m`; }; freq();
+$("freq").oninput = () => { freq(); if (toneOn) dirty = true; };
+addEventListener("keydown", (ev) => { if (ev.code === "Space" && ev.target === document.body) { ev.preventDefault(); $("pause").click(); } });
+
+// ---- listening ----
+const FS = 1 / (SUB * DT); let ir = null, ac = null, node = null;
+const energyDecay = (h) => { const d = new Float32Array(h.length); let s = 0; for (let i = h.length - 1; i >= 0; i--) { s += h[i] ** 2; d[i] = s; } return Array.from(d, (v) => 10 * Math.log10(v / s + 1e-9)); };
+const decayTime = (d) => { const i = d.findIndex((v) => v < -5), j = d.findIndex((v) => v < -25); return i < 0 || j < 0 ? null : (j - i) / FS * 3; };
+$("measure").onclick = async () => {
+  if (!air[spk.y * N + spk.x] || !air[mic.y * N + mic.x]) { $("decayT").textContent = "Move the speaker and the microphone out of the walls first."; return; }
+  measuring = true; $("measure").disabled = true;
+  try {
+    if (dirty && encode) { e.setRoom(...solidified()); dirty = encode = false; e.begin(); e.encodeRoom(); e.end(); }
+    const r = await impulseResponse(e, spk, mic, 2048, (f) => { $("measure").textContent = `Measuring ${Math.round(f * 100)}%`; });
+    ir = r;
+    const a = energyDecay(ir.fno), b = energyDecay(ir.fdtd);
+    plot("decay", (g, w, h) => { const X = (i) => i / a.length * w, Y = (v) => 4 - v / 50 * h; line(g, b, "#58c4c6", X, Y); line(g, a, "#ffb59a", X, Y); });
+    const t = (d) => { const s = decayTime(d); return s ? `${s.toFixed(2)} s` : "not reached"; };
+    $("decayT").innerHTML = `Energy decay over ${(a.length / FS).toFixed(2)} s, 50 dB tall. Reverberation time: <b style="color:var(--hot)">network ${t(a)}</b>, <b style="color:var(--cold)">solver ${t(b)}</b>.`;
+    document.querySelectorAll("[data-play]").forEach((x) => { x.disabled = false; });
+  } catch (x) { $("decayT").textContent = "Measuring failed: " + x.message; }
+  measuring = false; $("measure").disabled = false; $("measure").textContent = "Measure";
+};
+const melody = (sr) => { const o = new Float32Array(sr * 2.6); [196, 294, 392, 494, 587, 392].forEach((f, k) => { const s = Math.floor(k * .32 * sr); for (let i = 0; i < sr * .5 && s + i < o.length; i++) { const t = i / sr; o[s + i] += Math.sin(2 * Math.PI * f * t) * Math.exp(-t * 14) * Math.min(1, t * 400); } }); return o; };
+document.querySelectorAll("[data-play]").forEach((x) => { x.onclick = async () => {
+  ac ??= new AudioContext(); await ac.resume(); node?.stop();
+  const sr = ac.sampleRate, dry = melody(sr), b = ac.createBuffer(1, dry.length, sr); b.copyToChannel(dry, 0);
+  node = ac.createBufferSource(); node.buffer = b; let out = node; const k = x.dataset.play;
+  if (k !== "dry") { const h = ir[k], n = Math.floor(h.length / FS * sr), q = ac.createBuffer(1, n, sr), d = q.getChannelData(0);
+    for (let i = 0; i < n; i++) { const t = i / sr * FS, j = Math.floor(t); d[i] = h[j] + ((h[j + 1] ?? 0) - h[j]) * (t - j); }
+    const c = ac.createConvolver(); c.normalize = true; c.buffer = q; node.connect(c); out = c; }
+  const g = ac.createGain(); g.gain.value = k === "dry" ? .4 : .8; out.connect(g).connect(ac.destination); node.start();
+}; });
+window.__room = { e, sim };
+}
+</script></body></html>

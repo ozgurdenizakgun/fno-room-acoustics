@@ -1,0 +1,41 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Engine self-test</title><pre id="o">running</pre>
+<script type="module">
+import { Engine, Simulation, unpack, impulseResponse, N, STEPS } from "./engine.js";
+const o = document.getElementById("o"), log = (s) => { o.textContent += "\n" + s; };
+try {
+  const w = await (await fetch("weights.json")).json(), fx = await (await fetch("fixture.json")).json();
+  for (const k in w.tensors) w.tensors[k] = unpack(w.tensors[k], "f16");
+  const e = await Engine.create(w);
+  e.dev.addEventListener("uncapturederror", (x) => log("GPU ERROR " + x.error.message));
+  const rel = (a, b) => { let d = 0, t = 0; a.forEach((v, i) => { d += (v - b[i]) ** 2; t += b[i] ** 2; }); return Math.sqrt(d / t); };
+  for (const f of fx) {
+    e.setRoom(unpack(f.air), unpack(f.beta));
+    const s = e.state(), a = e.state(), b = e.state();
+    const s0 = unpack(f.s0); e.dev.queue.writeBuffer(s, 0, s0); e.dev.queue.writeBuffer(a, 0, s0);
+    e.begin(); e.encodeRoom(); e.operatorStep(s, s); e.end();
+    const r1 = rel(await e.read(s), unpack(f.y1));
+    e.begin(); for (let i = 0; i < 9; i++) e.operatorStep(s, s); e.end();
+    const r10 = rel(await e.read(s), unpack(f.y10));
+    e.begin(); for (let i = 0; i < 160; i++) i & 1 ? e.solverStep(b, a) : e.solverStep(a, b); e.end();
+    const rf = rel(await e.read(a), unpack(f.ref));
+    log(`vs PyTorch: operator 1 step ${r1.toExponential(2)}, 10 steps ${r10.toExponential(2)}; solver 160 steps ${rf.toExponential(2)}  ${r1 < 2e-3 && r10 < 2e-2 && rf < 1e-3 ? "PASS" : "FAIL"}`);
+    for (let pass = 0; pass < 2; pass++) {
+      let t = performance.now(); e.begin(); for (let i = 0; i < 100; i++) e.operatorStep(s, s); e.end(); await e.dev.queue.onSubmittedWorkDone();
+      const net = (performance.now() - t) / 100;
+      t = performance.now(); e.begin(); for (let i = 0; i < 1600; i++) i & 1 ? e.solverStep(b, a) : e.solverStep(a, b); e.end(); await e.dev.queue.onSubmittedWorkDone();
+      log(`operator ${net.toFixed(2)} ms per step; solver ${((performance.now() - t) / 100).toFixed(3)} ms per ${STEPS} steps`);
+    }
+  }
+  // steady tone: the ring (linear superposition) must equal a directly forced solver when the operator is replaced by it
+  e.setRoom(unpack(fx[0].air), unpack(fx[0].beta));
+  const sim = new Simulation(e); sim.setTone({ x: 40, y: 64, amp: 0.1, omega: 0.35 });
+  const real = e.operatorStep; e.operatorStep = function (src, dst) {
+    const a = this.sa ??= this.state(), b = this.sb ??= this.state();
+    this.mix(a, 0, src, 1, this.zero, 0); for (let i = 0; i < STEPS; i++) i & 1 ? this.solverStep(b, a) : this.solverStep(a, b); this.mix(dst, 0, a, 1, this.zero, 0); };
+  sim.edit({ pulse: { x: 80, y: 60, sigma: 3, amp: 1 }, encode: true }); for (let i = 0; i < 100; i++) sim.frame();
+  const er = await sim.error(); log(`ring and tone bookkeeping: ${er.rel.toExponential(2)} ${er.rel < 1e-3 && er.rms > 1e-4 ? "PASS" : "FAIL"}`);
+  e.operatorStep = real;
+  const ir = await impulseResponse(e, { x: 40, y: 64 }, { x: 80, y: 70 }, 64); log(`impulse response rel. diff ${rel(ir.fno, ir.fdtd).toFixed(3)}`);
+  log("done");
+} catch (x) { log("EXCEPTION " + x.message + "\n" + x.stack); }
+</script>
