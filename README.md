@@ -18,10 +18,12 @@ improves from 45% to 29% on a second set of rooms, where the gated network is at
 solver is still faster in 2D, and some rooms are much harder than the median; see
 [Second check](#second-check-on-fresh-rooms) and [Where it fails](#where-it-fails).
 
-![Double slit in the live demo](docs/figures/demo.jpg)
+**[Open the live demo](https://ozgurdenizakgun.github.io/fno-room-acoustics/)** (14 MB, needs WebGPU)
 
-Open `docs/demo.html` in a browser with WebGPU (current Chrome, Edge or Safari on a computer). It is
-a single file with the network inside and works offline. All results here are simulated, none are
+[![Double slit in the live demo](docs/figures/demo.jpg)](https://ozgurdenizakgun.github.io/fno-room-acoustics/)
+
+The demo runs in current Chrome, Edge or Safari on a computer. `docs/demo.html` is the same page as a
+single file with the network inside, for offline use. All results here are simulated, none are
 measured.
 
 ```mermaid
